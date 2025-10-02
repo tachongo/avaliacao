@@ -1,0 +1,1311 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Avaliação de Desempenho - Chicken Palace</title>
+    <!-- Carregando Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Configuração de Fonte Padrão */
+        :root {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Estilo customizado para o range input */
+        input[type="range"] {
+            -webkit-appearance: none;
+            width: 100%;
+            height: 8px;
+            background: #fecaca;
+            border-radius: 5px;
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #f97316;
+            cursor: pointer;
+            box-shadow: 0 0 5px rgba(0, 0, 0, 0.2);
+        }
+        input[type="range"]::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #f97316;
+            cursor: pointer;
+            box-shadow: 0 0 5px rgba(0, 0, 0, 0.2);
+        }
+        /* Estilo para a barra de progresso em formulários */
+        .progress-bar {
+            height: 8px;
+            background-color: #fca5a5;
+            border-radius: 4px;
+            overflow: hidden;
+            transition: width 0.3s ease-in-out;
+        }
+        .progress-fill {
+            height: 100%;
+            background-color: #f97316;
+        }
+
+        /* Estilos para a ficha individual de impressão */
+        .ficha-individual {
+          font-family: Arial, sans-serif;
+          padding: 40px;
+          max-width: 800px;
+          margin: 0 auto;
+        }
+        @media print {
+            .no-print { display: none !important; }
+            body { margin: 0; padding: 0; }
+        }
+    </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-orange-50 to-yellow-50">
+
+    <div id="app">
+        <!-- Conteúdo dinâmico será injetado aqui pelo JavaScript -->
+    </div>
+
+    <script>
+        // =========================================================================
+        // CONFIGURAÇÃO DO FORMSPREE
+        // =========================================================================
+        // ENDPOINT ATUALIZADO
+        const FORMSPREE_ENDPOINT = 'https://formspree.io/f/xdkwzddn'; 
+
+        // =========================================================================
+        // VARIÁVEIS DE ESTADO (Substituindo React useState)
+        // =========================================================================
+        let modo = 'formulario';
+        // A lista de avaliações agora é usada apenas para persistência local do Dashboard.
+        // Se você usar o Formspree, esses dados NÃO SERÃO carregados de volta para cá.
+        let avaliacoes = [];
+        let filtroSector = '';
+        let pesquisaColaborador = '';
+        let editandoId = null;
+
+        let gestor = {
+            nomeCompleto: '',
+            sector: '',
+            numColaboradores: '',
+            dataAvaliacao: '',
+            comentarioGeral: ''
+        };
+
+        let colaboradores = [];
+        let colaboradorAtual = 0;
+
+        const criterios = [
+            'Assiduidade',
+            'Pontualidade',
+            'Postura profissional',
+            'Disponibilidade para trabalhar no seu dia de descanso ou fora da hora normal',
+            'Comprometimento com a empresa',
+            'Honestidade',
+            'Hábitos de higiene do sector de trabalho',
+            'Hábitos de higiene pessoal',
+            'Trabalho de equipa',
+            'Nivel de respeito com responsáveis e colegas'
+        ];
+        
+        const appContainer = document.getElementById('app');
+
+        // =========================================================================
+        // FUNÇÕES DE PERSISTÊNCIA E INICIALIZAÇÃO
+        // (Mantidas para edição e visualização local temporária, mas não para o Formspree)
+        // =========================================================================
+
+        function loadData() {
+            // A persistência de dados só é útil para o modo de edição e para manter a visualização local.
+            // Para produção com Formspree, o Dashboard NÃO funcionará sem um backend.
+            const dadosSalvos = localStorage.getItem('avaliacoes_chicken_palace');
+            if (dadosSalvos) {
+                avaliacoes = JSON.parse(dadosSalvos);
+            }
+            
+            const progressoSalvo = localStorage.getItem('formulario_progresso');
+            if (progressoSalvo && avaliacoes.length === 0) { 
+                const progresso = JSON.parse(progressoSalvo);
+                gestor = progresso.gestor;
+                colaboradores = progresso.colaboradores;
+                colaboradorAtual = progresso.colaboradorAtual;
+            }
+        }
+
+        function saveData() {
+            localStorage.setItem('avaliacoes_chicken_palace', JSON.stringify(avaliacoes));
+        }
+
+        function saveFormProgress() {
+            if (colaboradores.length > 0 && modo === 'formulario' && !editandoId) {
+                 localStorage.setItem('formulario_progresso', JSON.stringify({ gestor, colaboradores, colaboradorAtual }));
+            } else {
+                 localStorage.removeItem('formulario_progresso');
+            }
+        }
+
+        // =========================================================================
+        // FUNÇÕES GLOBAIS DE UTILIDADE
+        // =========================================================================
+
+        const calcularMediaColaborador = (colab) => {
+            if (!colab || colab.avaliacoes.length === 0) return 0;
+            const soma = colab.avaliacoes.reduce((sum, a) => sum + (a.nota || 0), 0);
+            return soma / colab.avaliacoes.length;
+        };
+        
+        const calcularMediaCriterioAvaliacao = (avaliacaoData) => {
+            const todasNotas = avaliacaoData.colaboradores.flatMap(c => 
+                c.avaliacoes.map(a => a.nota || 0)
+            );
+            return todasNotas.length > 0 ? todasNotas.reduce((a, b) => a + b, 0) / todasNotas.length : 0;
+        };
+
+        const obterSectoresUnicos = () => {
+            const sectores = [...new Set(avaliacoes.map(av => av.gestor.sector))];
+            return sectores.filter(s => s);
+        };
+        
+        const getNivelLabel = (nota) => {
+            if (nota <= 3) return 'Péssimo';
+            if (nota <= 7) return 'Razoável';
+            return 'Excelente';
+        };
+
+        const getNivelCor = (nota) => {
+            if (nota <= 3) return 'text-red-600';
+            if (nota <= 7) return 'text-yellow-600';
+            return 'text-green-600';
+        };
+        
+        // =========================================================================
+        // LÓGICA DO FORMULÁRIO (Event Handlers)
+        // =========================================================================
+
+        function handleGestorChange(campo, valor) {
+            gestor[campo] = valor;
+            
+            if (campo === 'numColaboradores') {
+                const num = parseInt(valor) || 0;
+                const novosColaboradores = Array(num).fill(null).map((_, i) => ({
+                    nomeCompleto: colaboradores[i]?.nomeCompleto || '',
+                    cargo: colaboradores[i]?.cargo || '',
+                    tarefasDiarias: colaboradores[i]?.tarefasDiarias || '',
+                    avaliacoes: criterios.map((c, j) => ({ 
+                        criterio: c, 
+                        nota: colaboradores[i]?.avaliacoes[j]?.nota || 5, 
+                        comentario: colaboradores[i]?.avaliacoes[j]?.comentario || '' 
+                    }))
+                }));
+                colaboradores = novosColaboradores;
+                colaboradorAtual = Math.min(colaboradorAtual, Math.max(0, num - 1));
+            }
+            render();
+        }
+
+        function handleColaboradorChange(index, campo, valor) {
+            if (colaboradores[index]) {
+                colaboradores[index][campo] = valor;
+                render();
+            }
+        }
+
+        function handleAvaliacaoChange(colabIndex, critIndex, campo, valor) {
+            if (colaboradores[colabIndex] && colaboradores[colabIndex].avaliacoes[critIndex]) {
+                colaboradores[colabIndex].avaliacoes[critIndex][campo] = valor;
+                if (campo === 'nota') {
+                    colaboradores[colabIndex].avaliacoes[critIndex][campo] = parseInt(valor);
+                }
+                render();
+            }
+        }
+
+        function proximoColaborador() {
+            if (colaboradorAtual < colaboradores.length - 1) {
+                colaboradorAtual++;
+                render();
+            }
+        }
+
+        function colaboradorAnterior() {
+            if (colaboradorAtual > 0) {
+                colaboradorAtual--;
+                render();
+            }
+        }
+
+        function validarFormulario() {
+            if (!gestor.nomeCompleto || !gestor.sector || !gestor.dataAvaliacao || !gestor.numColaboradores || parseInt(gestor.numColaboradores) <= 0) {
+                alert('Por favor, preencha todos os campos obrigatórios do gestor, incluindo um número válido de colaboradores.');
+                return false;
+            }
+
+            for (let i = 0; i < colaboradores.length; i++) {
+                if (!colaboradores[i].nomeCompleto || !colaboradores[i].cargo) {
+                    alert(`Por favor, preencha o nome e cargo do Colaborador ${i + 1}.`);
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        // NOVO: Função para formatar os dados e submeter (apenas se for nova avaliação)
+        async function submeterAvaliacao() {
+            if (!validarFormulario()) return;
+
+            if (!confirm(`Confirmar submissão da avaliação de ${colaboradores.length} colaborador(es)?`)) return;
+
+            const dadosParaEnvio = {
+                id: Date.now(),
+                gestor: gestor,
+                colaboradores: colaboradores,
+                dataSubmissao: new Date().toISOString()
+            };
+
+            // 1. Enviar para Formspree (apenas para novas avaliações, pois a edição requer backend)
+            if (!editandoId) {
+                try {
+                    const response = await fetch(FORMSPREE_ENDPOINT, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json'
+                        },
+                        body: JSON.stringify(dadosParaEnvio)
+                    });
+
+                    if (response.ok) {
+                        alert('Avaliação submetida com sucesso ao Formspree! Você receberá os dados por e-mail.');
+                    } else {
+                        alert('ERRO ao submeter a avaliação. Verifique seu endpoint Formspree e tente novamente.');
+                        // Manter os dados em localStorage caso o envio falhe
+                        avaliacoes.push(dadosParaEnvio);
+                        saveData();
+                        return;
+                    }
+                } catch (error) {
+                    alert('ERRO de conexão ao submeter a avaliação. Verifique a internet.');
+                    // Manter os dados em localStorage caso o envio falhe
+                    avaliacoes.push(dadosParaEnvio);
+                    saveData();
+                    return;
+                }
+            }
+
+            // 2. Salvar localmente (para fins de visualização no Dashboard local/temporário)
+            if (editandoId) {
+                 avaliacoes = avaliacoes.map(av => av.id === editandoId ? dadosParaEnvio : av);
+                 editandoId = null;
+                 alert('Avaliação atualizada localmente com sucesso!');
+            } else {
+                 // Se foi enviado, salva a cópia local para o Dashboard local
+                 avaliacoes.push(dadosParaEnvio);
+                 alert('Avaliação submetida com sucesso!');
+            }
+            
+            // Reset do estado
+            gestor = {
+                nomeCompleto: '',
+                sector: '',
+                numColaboradores: '',
+                dataAvaliacao: '',
+                comentarioGeral: ''
+            };
+            colaboradores = [];
+            colaboradorAtual = 0;
+            
+            saveData();
+            saveFormProgress(); 
+            
+            setModo('dashboard');
+        }
+        
+        function setModo(newModo) {
+            modo = newModo;
+            render();
+        }
+
+        function editarAvaliacao(id) {
+            const avaliacao = avaliacoes.find(av => av.id === id);
+            if (avaliacao) {
+                editandoId = avaliacao.id;
+                gestor = {...avaliacao.gestor};
+                colaboradores = avaliacao.colaboradores.map(c => ({...c, avaliacoes: c.avaliacoes.map(a => ({...a}))}));
+                colaboradorAtual = 0;
+                setModo('formulario');
+                // NOTA: Edição não reenvia para Formspree automaticamente, apenas salva localmente
+            }
+        }
+
+        function excluirAvaliacao(id) {
+            if (confirm('Tem certeza que deseja excluir esta avaliação?')) {
+                avaliacoes = avaliacoes.filter(av => av.id !== id);
+                saveData();
+                render();
+            }
+        }
+
+        // =========================================================================
+        // LÓGICA DO DASHBOARD (Cálculos de Estatísticas)
+        // =========================================================================
+
+        function obterAvaliacoesFiltradas() {
+            let filtradas = avaliacoes;
+            
+            if (filtroSector && filtroSector !== 'todos') {
+                filtradas = filtradas.filter(av => av.gestor.sector === filtroSector);
+            }
+            
+            if (pesquisaColaborador.trim()) {
+                const termo = pesquisaColaborador.toLowerCase().trim();
+                filtradas = filtradas.filter(av => 
+                    av.colaboradores.some(c => 
+                        c.nomeCompleto.toLowerCase().includes(termo)
+                    )
+                );
+            }
+            
+            return filtradas;
+        }
+
+        function calcularEstatisticas() {
+            const filtradas = obterAvaliacoesFiltradas();
+            const totalAvaliacoes = filtradas.length;
+            
+            let somaMedias = 0;
+            filtradas.forEach(av => {
+                somaMedias += calcularMediaCriterioAvaliacao(av);
+            });
+            
+            const mediaGeral = totalAvaliacoes > 0 ? (somaMedias / totalAvaliacoes) : 0;
+            const sectoresUnicos = obterSectoresUnicos().length;
+            
+            return {
+                totalAvaliacoes,
+                mediaGeral: mediaGeral.toFixed(1),
+                sectoresUnicos
+            };
+        }
+
+        function obterMediasPorCriterio() {
+            const filtradas = obterAvaliacoesFiltradas();
+            if (filtradas.length === 0) return [];
+
+            const somasPorCriterio = criterios.map(() => ({ soma: 0, count: 0 }));
+
+            filtradas.forEach(av => {
+                av.colaboradores.forEach(colab => {
+                    colab.avaliacoes.forEach((aval, index) => {
+                        somasPorCriterio[index].soma += (aval.nota || 0);
+                        somasPorCriterio[index].count += 1;
+                    });
+                });
+            });
+
+            return criterios.map((criterio, index) => ({
+                criterio: criterio,
+                media: parseFloat((somasPorCriterio[index].soma / (somasPorCriterio[index].count || 1)).toFixed(1))
+            }));
+        }
+
+        function obterTopBottomPerformers() {
+            const filtradas = obterAvaliacoesFiltradas();
+            const todosColaboradores = [];
+
+            filtradas.forEach(av => {
+                av.colaboradores.forEach(colab => {
+                    const media = calcularMediaColaborador(colab);
+                    todosColaboradores.push({
+                        nome: colab.nomeCompleto,
+                        cargo: colab.cargo,
+                        sector: av.gestor.sector,
+                        media: media
+                    });
+                });
+            });
+
+            todosColaboradores.sort((a, b) => b.media - a.media);
+
+            return {
+                top5: todosColaboradores.slice(0, 5),
+                bottom5: todosColaboradores.slice(-5).reverse().filter(c => c.media < 8)
+            };
+        }
+
+        function obterAlertas() {
+            const filtradas = obterAvaliacoesFiltradas();
+            const alertas = [];
+
+            filtradas.forEach(av => {
+                av.colaboradores.forEach(colab => {
+                    const media = calcularMediaColaborador(colab);
+                    if (media <= 3) {
+                        alertas.push({
+                            colaborador: colab.nomeCompleto,
+                            sector: av.gestor.sector,
+                            media: media.toFixed(1)
+                        });
+                    }
+                });
+            });
+
+            return alertas;
+        }
+
+        // =========================================================================
+        // FUNÇÕES DE EXPORTAÇÃO E FICHA INDIVIDUAL
+        // =========================================================================
+
+        function exportarCSV() {
+            let csv = 'Sector,Gestor,Data da Avaliação,Colaborador,Cargo,';
+            csv += criterios.join(',') + ',Média\n';
+
+            avaliacoes.forEach(av => {
+                av.colaboradores.forEach(colab => {
+                    const media = calcularMediaColaborador(colab);
+                    csv += `"${av.gestor.sector}","${av.gestor.nomeCompleto}","${av.gestor.dataAvaliacao}",`;
+                    csv += `"${colab.nomeCompleto}","${colab.cargo}",`;
+                    csv += colab.avaliacoes.map(a => a.nota).join(',');
+                    csv += `,${media.toFixed(1)}\n`;
+                });
+            });
+
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `avaliacoes_chicken_palace_${new Date().toISOString().split('T')[0]}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+        }
+
+        function gerarFichaIndividual(avaliacao, colaborador) {
+            const mediaColab = calcularMediaColaborador(colaborador);
+            
+            const fichaHTML = `
+              <!DOCTYPE html>
+              <html>
+              <head>
+                <meta charset="UTF-8">
+                <title>Ficha de Avaliação - ${colaborador.nomeCompleto}</title>
+                <style>
+                  @media print {
+                    body { margin: 0; padding: 0;}
+                    .no-print { display: none; }
+                  }
+                  body {
+                    font-family: Arial, sans-serif;
+                    padding: 40px;
+                    max-width: 800px;
+                    margin: 0 auto;
+                    color: #333;
+                  }
+                  .header {
+                    text-align: center;
+                    border-bottom: 3px solid #f97316;
+                    padding-bottom: 20px;
+                    margin-bottom: 30px;
+                  }
+                  .logo {
+                    font-size: 48px;
+                    margin-bottom: 10px;
+                  }
+                  .title {
+                    font-size: 24px;
+                    font-weight: bold;
+                    color: #f97316;
+                    margin-bottom: 5px;
+                  }
+                  .subtitle {
+                    font-size: 18px;
+                    font-weight: bold;
+                    color: #ea580c;
+                  }
+                  .info-section {
+                    background: #f9fafb;
+                    padding: 20px;
+                    border-radius: 8px;
+                    margin-bottom: 20px;
+                    border: 1px solid #e5e7eb;
+                  }
+                  .info-row {
+                    display: flex;
+                    margin-bottom: 10px;
+                  }
+                  .info-label {
+                    font-weight: bold;
+                    min-width: 150px;
+                    color: #374151;
+                  }
+                  .info-value {
+                    flex: 1;
+                    color: #1f2937;
+                  }
+                  .criterios-table {
+                    width: 100%;
+                    border-collapse: collapse;
+                    margin: 20px 0;
+                  }
+                  .criterios-table th {
+                    background: #f97316;
+                    color: white;
+                    padding: 12px;
+                    text-align: left;
+                    font-weight: bold;
+                  }
+                  .criterios-table td {
+                    padding: 12px;
+                    border-bottom: 1px solid #e5e7eb;
+                  }
+                  .criterios-table tr:nth-child(even) {
+                    background: #f9fafb;
+                  }
+                  .nota-cell {
+                    text-align: center;
+                    font-weight: bold;
+                    font-size: 18px;
+                  }
+                  .nota-pessimo { color: #ef4444; }
+                  .nota-razoavel { color: #f59e0b; }
+                  .nota-excelente { color: #10b981; }
+                  .media-final {
+                    background: #fef3c7;
+                    border: 2px solid #f59e0b;
+                    padding: 20px;
+                    text-align: center;
+                    border-radius: 8px;
+                    margin: 30px 0;
+                  }
+                  .media-label {
+                    font-size: 16px;
+                    color: #92400e;
+                    margin-bottom: 10px;
+                  }
+                  .media-valor {
+                    font-size: 48px;
+                    font-weight: bold;
+                    color: #f59e0b;
+                  }
+                  .footer {
+                    margin-top: 40px;
+                    padding-top: 20px;
+                    border-top: 2px solid #e5e7eb;
+                    text-align: center;
+                    color: #6b7280;
+                    font-size: 12px;
+                  }
+                  .comentario {
+                    font-style: italic;
+                    color: #6b7280;
+                    font-size: 14px;
+                    margin-top: 5px;
+                  }
+                  .print-button {
+                    background: #10b981;
+                    color: white;
+                    padding: 15px 30px;
+                    border: none;
+                    border-radius: 8px;
+                    font-size: 16px;
+                    cursor: pointer;
+                    margin: 20px auto;
+                    display: block;
+                  }
+                  .print-button:hover {
+                    background: #059669;
+                  }
+                </style>
+              </head>
+              <body>
+                <button class="print-button no-print" onclick="window.print()">🖨️ Imprimir Ficha</button>
+                
+                <div class="header">
+                  <div class="logo">🍗</div>
+                  <div class="title">FICHA DE AVALIAÇÃO DE DESEMPENHO</div>
+                  <div class="subtitle">CHICKEN PALACE</div>
+                </div>
+
+                <div class="info-section">
+                  <h3 style="margin-top: 0; color: #f97316;">Dados do Colaborador</h3>
+                  <div class="info-row">
+                    <div class="info-label">Nome Completo:</div>
+                    <div class="info-value">${colaborador.nomeCompleto}</div>
+                  </div>
+                  <div class="info-row">
+                    <div class="info-label">Cargo/Função:</div>
+                    <div class="info-value">${colaborador.cargo}</div>
+                  </div>
+                  ${colaborador.tarefasDiarias ? `
+                  <div class="info-row">
+                    <div class="info-label">Tarefas Diárias:</div>
+                    <div class="info-value">${colaborador.tarefasDiarias}</div>
+                  </div>
+                  ` : ''}
+                </div>
+
+                <div class="info-section">
+                  <h3 style="margin-top: 0; color: #f97316;">Dados da Avaliação</h3>
+                  <div class="info-row">
+                    <div class="info-label">Sector:</div>
+                    <div class="info-value">${avaliacao.gestor.sector}</div>
+                  </div>
+                  <div class="info-row">
+                    <div class="info-label">Avaliado por:</div>
+                    <div class="info-value">${avaliacao.gestor.nomeCompleto}</div>
+                  </div>
+                  <div class="info-row">
+                    <div class="info-label">Data da Avaliação:</div>
+                    <div class="info-value">${new Date(avaliacao.gestor.dataAvaliacao).toLocaleDateString('pt-PT')}</div>
+                  </div>
+                </div>
+
+                <h3 style="color: #f97316;">Critérios de Avaliação</h3>
+                <p style="color: #6b7280; font-size: 14px;">Escala: 0-3 = Péssimo | 4-7 = Razoável | 8-10 = Excelente</p>
+
+                <table class="criterios-table">
+                  <thead>
+                    <tr>
+                      <th style="width: 50px;">#</th>
+                      <th>Critério</th>
+                      <th style="width: 100px; text-align: center;">Nota</th>
+                      <th style="width: 120px; text-align: center;">Avaliação</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${colaborador.avaliacoes.map((aval, index) => {
+                      const nota = aval.nota || 0;
+                      let notaClass = 'nota-razoavel';
+                      let nivel = 'Razoável';
+                      if (nota <= 3) {
+                        notaClass = 'nota-pessimo';
+                        nivel = 'Péssimo';
+                      } else if (nota >= 8) {
+                        notaClass = 'nota-excelente';
+                        nivel = 'Excelente';
+                      }
+                      
+                      return `
+                        <tr>
+                          <td style="text-align: center; font-weight: bold;">${index + 1}</td>
+                          <td>
+                            ${criterios[index]}
+                            ${aval.comentario ? `<div class="comentario">💬 ${aval.comentario}</div>` : ''}
+                          </td>
+                          <td class="nota-cell ${notaClass}">${nota}</td>
+                          <td class="nota-cell ${notaClass}">${nivel}</td>
+                        </tr>
+                      `;
+                    }).join('')}
+                  </tbody>
+                </table>
+
+                <div class="media-final">
+                  <div class="media-label">MÉDIA FINAL DE DESEMPENHO</div>
+                  <div class="media-valor">${mediaColab.toFixed(1)} / 10</div>
+                  <div style="margin-top: 10px; font-size: 18px; font-weight: bold; color: ${
+                    mediaColab <= 3 ? '#ef4444' : mediaColab <= 7 ? '#f59e0b' : '#10b981'
+                  }">
+                    ${mediaColab <= 3 ? 'PÉSSIMO' : mediaColab <= 7 ? 'RAZOÁVEL' : 'EXCELENTE'}
+                  </div>
+                </div>
+
+                ${avaliacao.gestor.comentarioGeral ? `
+                <div class="info-section">
+                  <h3 style="margin-top: 0; color: #f97316;">Comentário Geral da Equipa</h3>
+                  <p>${avaliacao.gestor.comentarioGeral}</p>
+                </div>
+                ` : ''}
+
+                <div class="footer">
+                  <p>Este documento foi gerado automaticamente pelo Sistema de Avaliação de Desempenho - Chicken Palace</p>
+                  <p>Data de geração: ${new Date().toLocaleDateString('pt-PT')} às ${new Date().toLocaleTimeString('pt-PT')}</p>
+                </div>
+
+                <button class="print-button no-print" onclick="window.print()">🖨️ Imprimir Ficha</button>
+              </body>
+              </html>
+            `;
+
+            const novaJanela = window.open('', '_blank');
+            novaJanela.document.write(fichaHTML);
+            novaJanela.document.close();
+        }
+
+        function gerarTodasFichas(id) {
+            const avaliacao = avaliacoes.find(av => av.id === id);
+            if (!avaliacao) return;
+
+            if (confirm(`Gerar fichas individuais de todos os ${avaliacao.colaboradores.length} colaboradores desta avaliação?`)) {
+                avaliacao.colaboradores.forEach((colab, index) => {
+                    setTimeout(() => {
+                        gerarFichaIndividual(avaliacao, colab);
+                    }, index * 500); // Delay para evitar sobrecarga
+                });
+            }
+        }
+        
+        // =========================================================================
+        // FUNÇÕES DE RENDERIZAÇÃO
+        // =========================================================================
+
+        function renderFormulario() {
+            const currentColab = colaboradores[colaboradorAtual] || {};
+            const numColaboradores = parseInt(gestor.numColaboradores) || 0;
+            const progress = numColaboradores > 0 ? ((colaboradorAtual + 1) / numColaboradores) * 100 : 0;
+            
+            // ATENÇÃO: Envolvemos o conteúdo do formulário em uma tag form que será controlada pelo JS.
+            // Para usar o Formspree, não podemos usar o método POST padrão do form pois estamos controlando
+            // o envio via JavaScript (fetch), mas mantemos a função submeterAvaliacao.
+            return `
+                <div class="bg-white rounded-xl shadow-xl p-8">
+                    ${editandoId ? `
+                        <div class="mb-4 p-4 bg-blue-100 border-l-4 border-blue-500 rounded">
+                            <p class="text-blue-700 font-semibold">🔄 Modo de Edição Ativo - Salvará apenas localmente.</p>
+                            <p class="text-blue-700 text-sm">Para enviar alterações, crie uma nova avaliação.</p>
+                        </div>
+                    ` : ''}
+                    
+                    <form id="avaliacaoForm" onsubmit="event.preventDefault(); submeterAvaliacao();">
+
+                    <div class="mb-8">
+                        <h3 class="text-2xl font-bold text-gray-800 mb-6 border-b-2 border-orange-500 pb-2">
+                            1. Dados do Gestor
+                        </h3>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div>
+                                <label class="block text-gray-700 font-semibold mb-2">
+                                    Nome Completo <span class="text-red-500">*</span>
+                                </label>
+                                <input
+                                    type="text"
+                                    name="gestor_nome"
+                                    value="${gestor.nomeCompleto}"
+                                    onchange="handleGestorChange('nomeCompleto', this.value)"
+                                    class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none"
+                                    required
+                                />
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 font-semibold mb-2">
+                                    Sector <span class="text-red-500">*</span>
+                                </label>
+                                <input
+                                    type="text"
+                                    name="gestor_sector"
+                                    value="${gestor.sector}"
+                                    onchange="handleGestorChange('sector', this.value)"
+                                    class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none"
+                                    required
+                                />
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 font-semibold mb-2">
+                                    Número Total de Colaboradores <span class="text-red-500">*</span>
+                                </label>
+                                <input
+                                    type="number"
+                                    min="1"
+                                    name="gestor_numColaboradores"
+                                    value="${gestor.numColaboradores}"
+                                    onchange="handleGestorChange('numColaboradores', this.value)"
+                                    class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none"
+                                    required
+                                />
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 font-semibold mb-2">
+                                    Data da Avaliação <span class="text-red-500">*</span>
+                                </label>
+                                <input
+                                    type="date"
+                                    name="gestor_dataAvaliacao"
+                                    value="${gestor.dataAvaliacao}"
+                                    onchange="handleGestorChange('dataAvaliacao', this.value)"
+                                    class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none"
+                                    required
+                                />
+                            </div>
+                        </div>
+                        <div class="mt-6">
+                            <label class="block text-gray-700 font-semibold mb-2">
+                                Comentário e Visão Geral da Equipa
+                            </label>
+                            <textarea
+                                name="gestor_comentarioGeral"
+                                onchange="handleGestorChange('comentarioGeral', this.value)"
+                                class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none"
+                                rows="4"
+                                placeholder="Descreva a visão geral sobre a equipa..."
+                            >${gestor.comentarioGeral}</textarea>
+                        </div>
+                    </div>
+
+                    ${colaboradores.length > 0 ? `
+                        <div class="mb-8">
+                            <h3 class="text-2xl font-bold text-gray-800 mb-3 border-b-2 border-orange-500 pb-2">
+                                2. Dados do Colaborador ${colaboradorAtual + 1} de ${colaboradores.length}
+                            </h3>
+                            <div class="progress-bar mb-6">
+                                <div class="progress-fill" style="width: ${progress}%;"></div>
+                            </div>
+                            
+                            <div class="grid grid-cols-1 gap-6">
+                                <div>
+                                    <label class="block text-gray-700 font-semibold mb-2">
+                                        Nome Completo <span class="text-red-500">*</span>
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="colaborador_${colaboradorAtual}_nome"
+                                        value="${currentColab.nomeCompleto || ''}"
+                                        onchange="handleColaboradorChange(${colaboradorAtual}, 'nomeCompleto', this.value)"
+                                        class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none"
+                                        required
+                                    />
+                                </div>
+                                <div>
+                                    <label class="block text-gray-700 font-semibold mb-2">
+                                        Cargo ou Função <span class="text-red-500">*</span>
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="colaborador_${colaboradorAtual}_cargo"
+                                        value="${currentColab.cargo || ''}"
+                                        onchange="handleColaboradorChange(${colaboradorAtual}, 'cargo', this.value)"
+                                        class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none"
+                                        required
+                                    />
+                                </div>
+                                <div>
+                                    <label class="block text-gray-700 font-semibold mb-2">
+                                        Tarefas Diárias
+                                    </label>
+                                    <textarea
+                                        name="colaborador_${colaboradorAtual}_tarefasDiarias"
+                                        onchange="handleColaboradorChange(${colaboradorAtual}, 'tarefasDiarias', this.value)"
+                                        class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none"
+                                        rows="3"
+                                        placeholder="Descreva as principais tarefas..."
+                                    >${currentColab.tarefasDiarias || ''}</textarea>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="mb-8">
+                            <h3 class="text-2xl font-bold text-gray-800 mb-6 border-b-2 border-orange-500 pb-2">
+                                3. Avaliação de Desempenho
+                            </h3>
+                            <div class="bg-gray-50 p-4 rounded-lg mb-6">
+                                <p class="text-sm text-gray-700">
+                                    <strong>Escala de Avaliação:</strong> 0-3 = Péssimo | 4-7 = Razoável | 8-10 = Excelente
+                                </p>
+                            </div>
+                            ${criterios.map((criterio, index) => {
+                                const avaliacao = currentColab.avaliacoes ? currentColab.avaliacoes[index] : { nota: 5, comentario: '' };
+                                const nota = avaliacao.nota || 5;
+                                return `
+                                    <div class="mb-6 p-6 bg-gray-50 rounded-lg border-2 border-gray-200">
+                                        <h4 class="font-semibold text-gray-800 mb-4">
+                                            ${index + 1}. ${criterio}
+                                        </h4>
+                                        <div class="mb-4">
+                                            <label class="block text-gray-700 mb-2">Nota</label>
+                                            <div class="flex items-center gap-4">
+                                                <input
+                                                    type="range"
+                                                    min="0"
+                                                    max="10"
+                                                    value="${nota}"
+                                                    oninput="handleAvaliacaoChange(${colaboradorAtual}, ${index}, 'nota', this.value)"
+                                                    class="flex-1"
+                                                />
+                                                <span class="font-bold text-2xl text-orange-600 w-12 text-center">
+                                                    ${nota}
+                                                </span>
+                                                <span class="text-sm font-semibold w-24 ${getNivelCor(nota)}">
+                                                    (${getNivelLabel(nota)})
+                                                </span>
+                                            </div>
+                                            <!-- Campo escondido para enviar o valor real do range -->
+                                            <input type="hidden" name="colaborador_${colaboradorAtual}_criterio_${index + 1}_nota" value="${nota}" />
+                                        </div>
+                                        <div>
+                                            <label class="block text-gray-700 mb-2">Comentário (opcional)</label>
+                                            <textarea
+                                                name="colaborador_${colaboradorAtual}_criterio_${index + 1}_comentario"
+                                                onchange="handleAvaliacaoChange(${colaboradorAtual}, ${index}, 'comentario', this.value)"
+                                                class="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none"
+                                                rows="2"
+                                                placeholder="Adicione observações específicas..."
+                                            >${avaliacao.comentario || ''}</textarea>
+                                        </div>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+
+                        <div class="flex justify-between items-center">
+                            <button
+                                type="button"
+                                onclick="colaboradorAnterior()"
+                                ${colaboradorAtual === 0 ? 'disabled' : ''}
+                                class="px-6 py-3 bg-gray-500 text-white rounded-lg font-semibold disabled:bg-gray-300 disabled:cursor-not-allowed hover:bg-gray-600 transition-all"
+                            >
+                                ← Anterior
+                            </button>
+                            
+                            ${colaboradorAtual < colaboradores.length - 1 ? `
+                                <button
+                                    type="button"
+                                    onclick="proximoColaborador()"
+                                    class="px-6 py-3 bg-orange-500 text-white rounded-lg font-semibold hover:bg-orange-600 transition-all"
+                                >
+                                    Próximo →
+                                </button>
+                            ` : `
+                                <button
+                                    type="submit"
+                                    ${editandoId ? 'disabled' : ''}
+                                    class="px-8 py-3 bg-green-500 text-white rounded-lg font-semibold transition-all shadow-lg ${editandoId ? 'opacity-50 cursor-not-allowed' : 'hover:bg-green-600'}"
+                                >
+                                    ✓ ${editandoId ? 'Edição Salva Localmente' : 'Submeter Avaliação'}
+                                </button>
+                            `}
+                        </div>
+                    </form>
+
+                    ` : `
+                        <div class="text-center py-12 text-gray-500">
+                            Preencha o número de colaboradores no campo acima para iniciar a avaliação.
+                        </div>
+                    `}
+                </div>
+            `;
+        }
+        
+        function renderDashboard() {
+            const stats = calcularEstatisticas();
+            const alertas = obterAlertas();
+            const avaliacoesFiltradas = obterAvaliacoesFiltradas();
+            const topBottom = obterTopBottomPerformers();
+            const mediasPorCriterio = obterMediasPorCriterio();
+            
+            return `
+                <div>
+                    <div class="flex flex-col md:flex-row justify-between items-center mb-6">
+                        <h2 class="text-3xl font-bold text-gray-800 mb-4 md:mb-0">Dashboard de Resultados</h2>
+                        <div class="flex gap-3 w-full md:w-auto">
+                            <button
+                                onclick="exportarCSV()"
+                                class="px-6 py-3 bg-green-600 text-white rounded-lg font-semibold hover:bg-green-700 transition-all shadow-lg flex-1 md:flex-none"
+                            >
+                                📥 Exportar CSV
+                            </button>
+                        </div>
+                    </div>
+
+                    ${avaliacoes.length === 0 ? `
+                        <div class="bg-red-100 border-l-4 border-red-500 p-6 mb-6 rounded-lg">
+                            <h3 class="text-red-800 font-bold text-lg mb-3">🚨 Alerta: Dados de Produção Ausentes!</h3>
+                            <p class="text-red-700">O Formspree apenas coleta os dados (e envia por e-mail). Para ter acesso a um Dashboard de Resultados em tempo real (fora do seu navegador), você precisaria de um banco de dados e um backend.</p>
+                            <p class="text-red-700 mt-2">Os resultados abaixo são baseados apenas em **avaliações salvas localmente** no seu navegador.</p>
+                        </div>
+                    ` : ''}
+
+                    ${alertas.length > 0 ? `
+                        <div class="bg-red-50 border-l-4 border-red-500 p-6 mb-6 rounded-lg">
+                            <h3 class="text-red-800 font-bold text-lg mb-3">⚠️ Alertas de Baixo Desempenho (${alertas.length})</h3>
+                            <div class="space-y-2">
+                                ${alertas.map((alerta, index) => `
+                                    <p key="${index}" class="text-red-700">
+                                        <strong>${alerta.colaborador}</strong> (${alerta.sector}) - Média: ${alerta.media} <span class="font-bold">(Péssimo)</span>
+                                    </p>
+                                `).join('')}
+                            </div>
+                        </div>
+                    ` : ''}
+                    
+                    <div class="bg-white rounded-xl shadow-lg p-6 mb-6">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-gray-700 font-semibold mb-2">
+                                    Filtrar por Sector
+                                </label>
+                                <select
+                                    onchange="filtroSector = this.value; render()"
+                                    class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none"
+                                >
+                                    <option value="">Todos os Sectores</option>
+                                    ${obterSectoresUnicos().map(sector => `
+                                        <option value="${sector}" ${filtroSector === sector ? 'selected' : ''}>${sector}</option>
+                                    `).join('')}
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 font-semibold mb-2">
+                                    Pesquisar Colaborador
+                                </label>
+                                <input
+                                    type="text"
+                                    placeholder="Digite o nome do colaborador..."
+                                    value="${pesquisaColaborador}"
+                                    oninput="pesquisaColaborador = this.value; render()"
+                                    class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none"
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
+                        <div class="bg-white rounded-xl shadow-lg p-6">
+                            <h3 class="text-sm text-gray-600 font-semibold mb-2">Total de Avaliações Submetidas (Local)</h3>
+                            <div class="text-4xl font-bold text-orange-500">${stats.totalAvaliacoes}</div>
+                        </div>
+                        <div class="bg-white rounded-xl shadow-lg p-6 border-2 border-green-200">
+                            <h3 class="text-sm text-gray-600 font-semibold mb-2">Média Geral de Satisfação (Local)</h3>
+                            <div class="text-4xl font-bold text-green-600">${stats.mediaGeral} / 10</div>
+                        </div>
+                        <div class="bg-white rounded-xl shadow-lg p-6 border-2 border-blue-200">
+                            <h3 class="text-sm text-gray-600 font-semibold mb-2">Sectores Avaliados (Únicos)</h3>
+                            <div class="text-4xl font-bold text-blue-600">${stats.sectoresUnicos}</div>
+                        </div>
+                    </div>
+
+                    ${avaliacoesFiltradas.length === 0 ? `
+                        <div class="bg-white rounded-xl shadow-xl p-12 text-center">
+                            <p class="text-xl text-gray-500">Nenhuma avaliação corresponde aos filtros.</p>
+                        </div>
+                    ` : `
+                        <!-- Análise por Critério (Substituindo Radar Chart por Tabela) -->
+                        <div class="bg-white rounded-xl shadow-xl p-8 mb-6">
+                            <h3 class="text-2xl font-bold text-gray-800 mb-6">Média de Desempenho por Critério</h3>
+                            
+                            <div class="overflow-x-auto">
+                                <table class="min-w-full divide-y divide-gray-200">
+                                    <thead class="bg-gray-50">
+                                        <tr>
+                                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Critério</th>
+                                            <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Média (0-10)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="bg-white divide-y divide-gray-200">
+                                        ${mediasPorCriterio.map(item => `
+                                            <tr>
+                                                <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${item.criterio}</td>
+                                                <td class="px-6 py-4 whitespace-nowrap text-center text-lg font-bold ${getNivelCor(item.media)}">${item.media.toFixed(1)}</td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Top & Bottom Performers -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                            <div class="bg-white rounded-xl shadow-xl p-8">
+                                <h3 class="text-2xl font-bold text-gray-800 mb-6">🏆 Top Performers</h3>
+                                ${topBottom.top5.length > 0 ? topBottom.top5.map((colab, index) => `
+                                    <div class="flex justify-between items-center p-4 mb-3 bg-green-50 rounded-lg border-l-4 border-green-500">
+                                        <div>
+                                            <p class="font-bold text-gray-800">${index + 1}. ${colab.nome}</p>
+                                            <p class="text-sm text-gray-600">${colab.cargo} - ${colab.sector}</p>
+                                        </div>
+                                        <div class="text-2xl font-bold text-green-600">${colab.media.toFixed(1)}</div>
+                                    </div>
+                                `).join('') : '<p class="text-gray-500 italic">Nenhum top performer encontrado nos filtros.</p>'}
+                            </div>
+
+                            <div class="bg-white rounded-xl shadow-xl p-8">
+                                <h3 class="text-2xl font-bold text-gray-800 mb-6">📉 Precisam de Apoio</h3>
+                                ${topBottom.bottom5.length > 0 ? topBottom.bottom5.map((colab, index) => `
+                                    <div class="flex justify-between items-center p-4 mb-3 bg-red-50 rounded-lg border-l-4 border-red-500">
+                                        <div>
+                                            <p class="font-bold text-gray-800">${colab.nome}</p>
+                                            <p class="text-sm text-gray-600">${colab.cargo} - ${colab.sector}</p>
+                                        </div>
+                                        <div class="text-2xl font-bold text-red-600">${colab.media.toFixed(1)}</div>
+                                    </div>
+                                `).join('') : '<p class="text-gray-500 italic">Nenhum colaborador com baixo desempenho (média < 8) encontrado.</p>'}
+                            </div>
+                        </div>
+
+                        <!-- Acesso Detalhado -->
+                        <div class="bg-white rounded-xl shadow-xl p-8">
+                            <h3 class="text-2xl font-bold text-gray-800 mb-6">Acesso Detalhado às Avaliações (${avaliacoesFiltradas.length})</h3>
+                            
+                            ${avaliacoesFiltradas.map((av) => `
+                                <div class="mb-6 p-6 border-2 border-gray-200 rounded-lg hover:border-orange-500 transition-all">
+                                    <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-4">
+                                        <div class="mb-4 md:mb-0">
+                                            <h4 class="text-xl font-bold text-gray-800">${av.gestor.sector}</h4>
+                                            <p class="text-gray-600">Gestor: ${av.gestor.nomeCompleto}</p>
+                                            <p class="text-gray-600">Data: ${new Date(av.gestor.dataAvaliacao).toLocaleDateString('pt-PT')}</p>
+                                        </div>
+                                        <div class="flex items-center gap-4">
+                                            <div class="text-right">
+                                                <div class="text-3xl font-bold text-orange-600">
+                                                    ${calcularMediaCriterioAvaliacao(av).toFixed(1)}
+                                                </div>
+                                                <div class="text-sm text-gray-600">Média Geral</div>
+                                            </div>
+                                            <div class="flex flex-col gap-2">
+                                                <button
+                                                    onclick="editarAvaliacao(${av.id})"
+                                                    class="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600 text-sm"
+                                                >
+                                                    ✏️ Editar (Local)
+                                                </button>
+                                                <button
+                                                    onclick="excluirAvaliacao(${av.id})"
+                                                    class="px-4 py-2 bg-red-500 text-white rounded hover:bg-red-600 text-sm"
+                                                >
+                                                    🗑️ Excluir (Local)
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    
+                                    ${av.gestor.comentarioGeral ? `
+                                    <div class="mb-4 p-4 bg-gray-50 rounded-lg">
+                                        <p class="text-sm text-gray-700"><strong>Visão Geral:</strong> ${av.gestor.comentarioGeral}</p>
+                                    </div>
+                                    ` : ''}
+
+                                    <details class="cursor-pointer">
+                                        <summary class="font-semibold text-orange-600 hover:text-orange-700">
+                                            Ver ${av.colaboradores.length} colaborador(es) avaliado(s)
+                                        </summary>
+                                        <div class="mt-4">
+                                            <button
+                                                onclick="gerarTodasFichas(${av.id})"
+                                                class="mb-4 px-6 py-3 bg-purple-600 text-white rounded-lg font-semibold hover:bg-purple-700 w-full"
+                                            >
+                                                📄 Gerar Todas as Fichas Individuais (${av.colaboradores.length})
+                                            </button>
+                                            <div class="space-y-4">
+                                                ${av.colaboradores.map((colab, colabIndex) => {
+                                                    const mediaColab = calcularMediaColaborador(colab);
+                                                    return `
+                                                        <div class="p-4 bg-gray-50 rounded-lg border">
+                                                            <div class="flex justify-between items-start mb-3">
+                                                                <div>
+                                                                    <h5 class="font-bold text-gray-800">${colab.nomeCompleto || `Colaborador ${colabIndex + 1}`}</h5>
+                                                                    <p class="text-sm text-gray-600"><strong>Cargo:</strong> ${colab.cargo}</p>
+                                                                    ${colab.tarefasDiarias ? `<p class="text-sm text-gray-600"><strong>Tarefas:</strong> ${colab.tarefasDiarias}</p>` : ''}
+                                                                </div>
+                                                                <div class="flex items-center gap-3">
+                                                                    <div class="text-right">
+                                                                        <div class="text-2xl font-bold ${getNivelCor(mediaColab)}">
+                                                                            ${mediaColab.toFixed(1)}
+                                                                        </div>
+                                                                        <div class="text-xs text-gray-600">Média</div>
+                                                                    </div>
+                                                                    <button
+                                                                        onclick="gerarFichaIndividual(avaliacoes.find(a => a.id === ${av.id}), ${JSON.stringify(colab).replace(/"/g, '&quot;')})"
+                                                                        class="px-4 py-2 bg-purple-500 text-white rounded hover:bg-purple-600 text-sm font-semibold whitespace-nowrap"
+                                                                        title="Gerar ficha individual para imprimir/anexar ao processo"
+                                                                    >
+                                                                        📄 Ficha Individual
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 mt-3">
+                                                                ${colab.avaliacoes.map((aval, avalIndex) => `
+                                                                    <div class="text-center p-2 bg-white rounded border">
+                                                                        <div class="text-xs text-gray-600 mb-1" title="${criterios[avalIndex]}">
+                                                                            ${criterios[avalIndex].substring(0, 12)}${criterios[avalIndex].length > 12 ? '...' : ''}
+                                                                        </div>
+                                                                        <div class="text-lg font-bold ${getNivelCor(aval.nota)}">${aval.nota}</div>
+                                                                        ${aval.comentario ? `
+                                                                            <div class="text-xs text-gray-500 mt-1 italic" title="${aval.comentario}">
+                                                                                💬
+                                                                            </div>
+                                                                        ` : ''}
+                                                                    </div>
+                                                                `).join('')}
+                                                            </div>
+                                                        </div>
+                                                    `;
+                                                }).join('')}
+                                            </div>
+                                        </div>
+                                    </details>
+                                </div>
+                            `).join('')}
+                        </div>
+                    `}
+                </div>
+            `;
+        }
+
+        // Função de renderização principal
+        function render() {
+            saveFormProgress(); // Salva o progresso sempre antes de renderizar
+
+            // Estrutura principal da aplicação
+            let html = `
+                <div class="bg-gradient-to-r from-orange-500 to-yellow-500 text-white py-8 shadow-lg">
+                    <div class="container mx-auto px-4">
+                        <div class="flex items-center justify-between">
+                            <div>
+                                <h1 class="text-4xl font-bold mb-2">AVALIAÇÃO DE DESEMPENHO DE COLABORADORES</h1>
+                                <h2 class="text-2xl font-semibold">CHICKEN PALACE</h2>
+                            </div>
+                            <!-- Icone removido -->
+                        </div>
+                    </div>
+                </div>
+
+                <div class="container mx-auto px-4 py-6">
+                    <div class="flex gap-4 mb-6">
+                        <button
+                            onclick="setModo('formulario'); editandoId = null;"
+                            class="px-6 py-3 rounded-lg font-semibold transition-all ${
+                                modo === 'formulario' 
+                                    ? 'bg-orange-500 text-white shadow-lg' 
+                                    : 'bg-white text-gray-700 hover:bg-orange-100'
+                            }"
+                        >
+                            ${editandoId ? 'Editar Avaliação' : 'Nova Avaliação'}
+                        </button>
+                        <button
+                            onclick="setModo('dashboard')"
+                            class="px-6 py-3 rounded-lg font-semibold transition-all ${
+                                modo === 'dashboard' 
+                                    ? 'bg-orange-500 text-white shadow-lg' 
+                                    : 'bg-white text-gray-700 hover:bg-orange-100'
+                            }"
+                        >
+                            Dashboard de Resultados
+                        </button>
+                    </div>
+
+                    ${modo === 'formulario' ? renderFormulario() : renderDashboard()}
+                </div>
+            `;
+
+            appContainer.innerHTML = html;
+        }
+
+        // Inicialização: carrega dados e renderiza a interface
+        window.onload = function() {
+            loadData();
+            render();
+        };
+
+        // Função utilitária para contornar a limitação de passar objetos complexos em atributos HTML on*
+        function getColabFromJSON(avaliacaoId, colabJson) {
+            const avaliacao = avaliacoes.find(a => a.id === avaliacaoId);
+            const colaborador = JSON.parse(colabJson);
+            gerarFichaIndividual(avaliacao, colaborador);
+        }
+
+    </script>
+</body>
+</html>
